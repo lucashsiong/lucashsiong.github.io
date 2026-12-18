@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Expected home runs | Lucas Hsiong</title>
+<meta name="description" content="A model that estimates how many home runs each 2025 MLB hitter should have had, based on exit velocity and launch angle.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../style.css">
+<style>
+:root{--over:#bf7a00;--under:#2446d8;--near:#8b95a3}
+@media (prefers-color-scheme:dark){:root{--over:#c98c1a;--under:#6f8ff5;--near:#77828f}}
+.filters{display:flex;flex-wrap:wrap;gap:1rem 1.5rem;margin:0 0 1rem}
+.filters label{display:flex;flex-direction:column;gap:.3rem;font-size:.9rem;font-weight:600}
+.filters select,.filters input{font:inherit;font-weight:400;padding:.5rem .7rem;min-width:11rem;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink)}
+#chart{width:100%;height:540px}
+#cal{width:100%;height:360px}
+.panel h2{font-size:1.35rem;margin:2.5rem 0 .5rem}
+.table-box{max-height:420px;overflow:auto;color-scheme:light dark;border:1px solid var(--line);border-radius:10px;background:var(--surface);margin:0 0 .5rem}
+table{width:100%;border-collapse:collapse;font-size:.95rem;font-variant-numeric:tabular-nums}
+th,td{padding:.5rem .8rem;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+thead th{position:sticky;top:0;background:var(--surface);font-weight:600}
+.calc{display:grid;grid-template-columns:1fr auto;gap:1.5rem 3rem;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:1.4rem;margin:0 0 .5rem}
+.calc label{display:block;font-weight:600;font-size:.95rem;margin:0 0 1rem}
+.calc input{display:block;width:100%;margin:.5rem 0 0;accent-color:var(--accent)}
+.calc output{display:block;font:700 3rem/1 var(--head)}
+.calc .result{min-width:11rem;color:var(--muted);font-size:.95rem}
+.calc .result output{color:var(--ink);margin-bottom:.4rem}
+@media (max-width:760px){.calc{grid-template-columns:1fr}#chart{height:460px}th,td{padding:.5rem .4rem;font-size:.85rem}.hitters :is(th,td):nth-child(2){display:none}.hitters td:first-child{white-space:normal}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <strong><a href="../../">Lucas Hsiong</a></strong>
+    <nav aria-label="Main">
+      <a href="../../">Home</a>
+      <a href="../../experience/">Experience</a>
+      <a href="../../projects/" aria-current="page">Projects</a>
+      <a href="../../contact/">Contact</a>
+    </nav>
+  </header>
+
+  <main class="page">
+    <p class="next" style="margin:0 0 1rem"><a href="../">← All projects</a></p>
+    <h1>Expected home runs</h1>
+    <p class="lede">Who hit more home runs in 2025 than their contact would suggest, and who hit fewer? I trained a model on how hard and how high every ball was hit, then compared its totals with what actually happened.</p>
+
+    <div class="filters">
+      <label>Team <select id="f-team"><option value="">All teams</option></select></label>
+      <label>Player <select id="f-player"><option value="">All players</option></select></label>
+      <label>Minimum plate appearances <input id="f-pa" type="number" min="0" step="10" value="300"></label>
+    </div>
+    <p id="summary" class="source" style="margin-bottom:.5rem" aria-live="polite">Loading data…</p>
+    <div id="chart" role="img" aria-label="Scatter plot of expected versus actual home runs by hitter. The same numbers are in the table below."></div>
+    <p class="source">Hitters above the dotted line beat their expected total. Colored dots are more than two standard deviations from it. Data: Baseball Savant / MLB Statcast, 2025 regular season.</p>
+
+    <div class="panel">
+      <h2>Every hitter</h2>
+      <div class="filters"><label>Sort by <select id="sort">
+        <option value="over">Most above expected</option><option value="under">Most below expected</option>
+        <option value="x">Expected home runs</option><option value="hr">Actual home runs</option></select></label></div>
+      <div class="table-box" tabindex="0" role="region" aria-label="Expected home runs by hitter">
+        <table class="hitters"><thead><tr><th scope="col">Hitter</th><th scope="col">Team</th><th scope="col">Actual</th><th scope="col">Expected</th><th scope="col">Gap</th></tr></thead><tbody id="rows"></tbody></table>
+      </div>
+
+      <h2>Would it leave the park?</h2>
+      <div class="calc">
+        <div>
+          <label>Exit velocity: <span id="ev-v"></span> mph<input id="ev" type="range" min="80" max="120" value="103"></label>
+          <label>Launch angle: <span id="la-v"></span>°<input id="la" type="range" min="0" max="60" value="28"></label>
+        </div>
+        <div class="result"><output id="prob" for="ev la">–</output>chance of a home run, before counting the park or direction</div>
+      </div>
+    </div>
+
+    <div class="story-block">
+      <h2>The question</h2>
+      <p>My <a href="../exit-velocity/">exit velocity project</a> showed that home runs cluster in a tight band of launch angles and exit velocities. That raised a question: if you only knew how a ball came off the bat, how many home runs should each hitter have had?</p>
+
+      <h2>The model</h2>
+      <p>I used the 124,439 batted balls from that project and trained a gradient boosting model on two inputs, exit velocity and launch angle. Each hitter’s expected total is the sum of the home run probabilities on their batted balls. Those probabilities come from a model that never saw that hitter during training, so nobody’s own results influence their expected number.</p>
+      <p>I also ran two simpler versions as a check. Lower log loss is better:</p>
+      <div class="table-box"><table><thead><tr><th scope="col">Model</th><th scope="col">Log loss</th><th scope="col">Brier score</th></tr></thead><tbody><tr><td>League average</td><td>0.185</td><td>0.043</td></tr><tr><td>Logistic regression</td><td>0.110</td><td>0.033</td></tr><tr><td>Gradient boosting</td><td>0.061</td><td>0.019</td></tr></tbody></table></div>
+      <p>Logistic regression falls behind because it assumes a higher launch angle always helps or always hurts. Home runs need an angle in the middle.</p>
+
+      <h2>Can you trust the probabilities?</h2>
+      <p>When the model says 30%, about 30% of those balls should be home runs. Dots on the dotted line mean the predictions hold up.</p>
+    </div>
+    <div id="cal" role="img" aria-label="Calibration chart. Predicted home run probabilities closely match the actual home run rates in every group."></div>
+    <div class="story-block">
+      <h2>What I found</h2>
+      <p>José Ramírez beat his expected total by the most, with 30 home runs against about 17 expected. Isaac Paredes hit 20 against about 10. At the other end, Shohei Ohtani and Aaron Judge had the two largest shortfalls, even though they hit 55 and 53.</p>
+      <p>It’s tempting to call all of this luck, but the numbers say otherwise. If the gaps were random, only about 5% of hitters with 300 or more plate appearances would land more than two standard deviations from their expected total. In reality, 41 of 277 did, or about 15%. Something besides chance is separating these hitters.</p>
+
+      <h2>What the model misses</h2>
+      <p>The model doesn’t know which direction the ball was hit, which park it was in, or what the weather was like. The combination of direction and ballpark is probably a big one: fences are shorter down the lines, so a hitter who pulls fly balls can get home runs out of contact that would be caught in center field. Adding spray angle and ballpark is the next step, and it would show how much of each gap is skill or setting, and how much is luck.</p>
+
+      <h2>Tools</h2>
+      <ul class="tags" aria-label="Tools used"><li>Python</li><li>scikit-learn</li><li>NumPy</li><li>pybaseball</li><li>Plotly</li></ul>
+      <p class="next"><a href="https://github.com/lucashsiong/lucashsiong.github.io/blob/main/projects/expected-home-runs/build_model.py">See the model code</a></p>
+    </div>
+  </main>
+
+  <footer>© <span id="yr">2026</span> Lucas Hsiong</footer>
+</div>
+<script>document.getElementById('yr').textContent=new Date().getFullYear()</script>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script>
+(async function () {
+  const el = id => document.getElementById(id);
+  let D;
+  try {
+    const r = await fetch('results.json');
+    if (!r.ok) throw new Error(r.status);
+    D = await r.json();
+  } catch (e) {
+    el('summary').textContent = 'Could not load the data file (results.json).';
+    return;
+  }
+  const P = D.players.map(([name, team, pa, bip, hr, x, sd], id) => ({ id, name, team, pa, bip, hr, x, sd, diff: hr - x }));
+  const signed = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(1);
+  const option = (sel, value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; sel.appendChild(o); };
+
+  [...new Set(P.flatMap(p => p.team.split('/')))].sort().forEach(t => option(el('f-team'), t, t));
+
+  // Calculator
+  function calc() {
+    const ev = +el('ev').value, la = +el('la').value;
+    const p = D.grid.p[D.grid.ev.indexOf(ev)][D.grid.la.indexOf(la)];
+    el('ev-v').textContent = ev; el('la-v').textContent = la;
+    el('prob').textContent = p < .01 ? '<1%' : p > .99 ? '>99%' : Math.round(p * 100) + '%';
+  }
+  ['ev', 'la'].forEach(id => el(id).addEventListener('input', calc));
+  calc();
+
+  function eligible() {
+    const team = el('f-team').value, minPA = +el('f-pa').value || 0;
+    return P.filter(p => p.pa >= minPA && (!team || p.team.split('/').includes(team)));
+  }
+  function fillPlayers() {
+    const sel = el('f-player'), prev = sel.value;
+    sel.length = 1;
+    eligible().forEach(p => option(sel, p.id, p.name));
+    sel.value = [...sel.options].some(o => o.value === prev) ? prev : '';
+  }
+
+  function table(list) {
+    const by = { over: (a, b) => b.diff - a.diff, under: (a, b) => a.diff - b.diff, x: (a, b) => b.x - a.x, hr: (a, b) => b.hr - a.hr }[el('sort').value];
+    el('rows').replaceChildren(...[...list].sort(by).map(p => {
+      const tr = document.createElement('tr');
+      [p.name, p.team, p.hr, p.x.toFixed(1), signed(p.diff)].forEach(v => { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); });
+      return tr;
+    }));
+  }
+
+  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const grid = 'rgba(128,128,128,.22)', config = { responsive: true, displayModeBar: false };
+  const base = () => ({
+    paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
+    font: { color: css('--ink'), family: 'Instrument Sans, Arial, sans-serif' },
+    margin: { t: 20, r: 15, b: 55, l: 50 }, hovermode: 'closest', dragmode: false
+  });
+  const diagonal = max => ({ type: 'line', x0: 0, y0: 0, x1: max, y1: max, layer: 'below', line: { dash: 'dot', color: css('--muted'), width: 1 } });
+
+  function chart(list, chosen) {
+    const groups = [
+      ['Above expected', '--over', p => p.diff > 2 * p.sd],
+      ['Below expected', '--under', p => p.diff < -2 * p.sd],
+      ['Close to expected', '--near', p => Math.abs(p.diff) <= 2 * p.sd]
+    ];
+    const traces = groups.map(([name, color, test]) => {
+      const g = list.filter(test);
+      return {
+        name, type: 'scatter', mode: 'markers', x: g.map(p => p.x), y: g.map(p => p.hr),
+        text: g.map(p => p.name + ' (' + p.team + ')<br>' + p.hr + ' actual, ' + p.x.toFixed(1) + ' expected<br>' + signed(p.diff) + ' difference'),
+        hovertemplate: '%{text}<extra></extra>',
+        marker: { color: css(color), size: 9, opacity: chosen ? .3 : (color === '--near' ? .55 : 1), line: { color: css('--bg'), width: 1 } }
+      };
+    }).reverse();
+    if (chosen) traces.push({
+      type: 'scatter', mode: 'markers', x: [chosen.x], y: [chosen.hr], showlegend: false, hoverinfo: 'skip',
+      marker: { color: css('--ink'), size: 14, line: { color: css('--bg'), width: 2 } }
+    });
+    const ranked = [...list].sort((a, b) => a.diff - b.diff);
+    const narrow = el('chart').clientWidth < 600;
+    const beside = p => p.diff < 0 && !narrow;  // label to the right of the dot, otherwise above it
+    const named = chosen ? [chosen] : narrow ? [] : [...new Set([ranked[0], ranked[ranked.length - 1]])];
+    const max = Math.ceil(Math.max(10, ...list.map(p => Math.max(p.x, p.hr))) * 1.15);
+    Plotly.react('chart', traces, {
+      ...base(),
+      xaxis: { title: 'Expected home runs', gridcolor: grid, zeroline: false, range: [-1, max] },
+      yaxis: { title: 'Actual home runs', gridcolor: grid, zeroline: false, range: [-1, max] },
+      legend: { orientation: 'h', y: -0.16, traceorder: 'reversed' },
+      shapes: [diagonal(max)],
+      annotations: named.map(p => ({ x: p.x, y: p.hr, text: p.name, showarrow: false, xanchor: beside(p) || p.x < max / 3 && narrow || p.x < max / 5 ? 'left' : 'right', yanchor: beside(p) ? 'middle' : 'bottom', xshift: beside(p) ? 9 : 0, yshift: beside(p) ? 0 : 7, font: { size: 12 } }))
+    }, config);
+  }
+
+  function update() {
+    const list = eligible(), chosen = el('f-player').value === '' ? null : P[+el('f-player').value];
+    table(chosen ? [chosen] : list);
+    if (!list.length) {
+      el('summary').textContent = 'No hitters match these filters. Try a lower minimum plate appearances.';
+      Plotly.purge('chart'); return;
+    }
+    if (chosen) {
+      el('summary').textContent = chosen.name + ': ' + chosen.hr + ' home runs, ' + chosen.x.toFixed(1) + ' expected (' + signed(chosen.diff) + ') on ' + chosen.bip + ' batted balls';
+    } else {
+      const hr = list.reduce((s, p) => s + p.hr, 0), x = list.reduce((s, p) => s + p.x, 0);
+      el('summary').textContent = list.length + (list.length === 1 ? ' hitter · ' : ' hitters · ') + hr.toLocaleString() + ' home runs · ' + Math.round(x).toLocaleString() + ' expected';
+    }
+    chart(list, chosen);
+  }
+
+  function calibration() {
+    Plotly.react('cal', [{
+      type: 'scatter', mode: 'markers', x: D.calibration.map(c => c[0]), y: D.calibration.map(c => c[1]),
+      text: D.calibration.map(c => c[2].toLocaleString() + ' batted balls'),
+      hovertemplate: 'Predicted %{x:.0%}, actual %{y:.0%}<br>%{text}<extra></extra>',
+      marker: { color: css('--accent'), size: 10 }
+    }], {
+      ...base(), showlegend: false, shapes: [diagonal(1)],
+      xaxis: { title: 'Predicted chance of a home run', tickformat: '.0%', range: [-.03, 1.03], gridcolor: grid, zeroline: false },
+      yaxis: { title: 'Actual home run rate', tickformat: '.0%', range: [-.03, 1.03], gridcolor: grid, zeroline: false }
+    }, config);
+  }
+
+  ['f-team', 'f-pa'].forEach(id => el(id).addEventListener('input', () => { fillPlayers(); update(); }));
+  ['f-player', 'sort'].forEach(id => el(id).addEventListener('change', update));
+  matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => { update(); calibration(); });
+  fillPlayers();
+  update();
+  calibration();
+})();
+</script>
+</body>
+</html>
